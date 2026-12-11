@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import time
 from dataclasses import dataclass, field
-from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
@@ -134,7 +133,7 @@ class ZeroTrustEnforcer:
             ("admin_deny_unverified", "Admin Access Deny if Unverified", {"roles": ["admin"]}, {"min_auth_level": 0.9}, "deny", 10),
             ("high_risk_challenge", "Challenge High-Risk Access", {"risk_score": {"gte": 0.7}}, {}, "challenge", 20),
             ("device_health_required", "Require Device Health", {}, {"min_health_score": 0.6}, "challenge", 30),
-            ("encryption_required", "Require Encryption", {}, {"encryption_enabled": True}, "deny", 50),
+            ("encryption_required", "Require Encryption", {}, {"encryption_enabled": False}, "deny", 50),
             ("default_allow_low_risk", "Allow Low-Risk Access", {}, {}, "allow", 100),
         ]
 
@@ -278,13 +277,24 @@ class ZeroTrustEnforcer:
                         matches = False
 
             # Check device conditions
-            if rule.device_condition and identity.device_health:
+            # Missing device telemetry must fail closed. Skipping device rules
+            # when no health record exists lets an unregistered device fall
+            # through to the default allow rule.
+            if rule.device_condition:
                 if "min_health_score" in rule.device_condition:
-                    if identity.device_health.get("health_score", 0) < rule.device_condition["min_health_score"]:
+                    if (
+                        identity.device_health
+                        and identity.device_health.get("health_score", 0)
+                        >= rule.device_condition["min_health_score"]
+                    ):
                         matches = False
 
                 if "encryption_enabled" in rule.device_condition:
-                    if identity.device_health.get("encryption_enabled") != rule.device_condition["encryption_enabled"]:
+                    if (
+                        identity.device_health
+                        and identity.device_health.get("encryption_enabled")
+                        != rule.device_condition["encryption_enabled"]
+                    ):
                         matches = False
 
             if matches:
@@ -303,7 +313,11 @@ class ZeroTrustEnforcer:
         else:
             risk_level = "low"
 
-        if decision == "challenge" and identity.authentication_level > 0.7:
+        if (
+            decision == "challenge"
+            and "Require Device Health" not in matched_rules
+            and identity.authentication_level > 0.7
+        ):
             decision = "allow"
 
         policy_decision = PolicyDecision(

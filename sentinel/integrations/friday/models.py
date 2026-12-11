@@ -8,8 +8,22 @@ Provides:
 5. Blocked action & blocked target tracking.
 """
 
-from datetime import UTC, datetime
-from enum import StrEnum
+from datetime import datetime, timezone
+UTC = timezone.utc  # 3.11+ name: datetime.UTC is timezone.utc
+try:
+    from enum import StrEnum
+except ImportError:  # Python < 3.11: behaviour-identical fallback
+    from enum import Enum as _StrEnumBase
+
+    class StrEnum(str, _StrEnumBase):
+        """Stand-in for enum.StrEnum (3.11+) on older interpreters."""
+
+        __str__ = str.__str__
+        __format__ = str.__format__
+
+        @staticmethod
+        def _generate_next_value_(name, start, count, last_values):
+            return name.lower()
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -163,6 +177,12 @@ class FridaySecurityPostureResponse(BaseModel):
     most_critical_finding: dict[str, Any] | None = None
     last_scan_times: dict[str, str] = Field(default_factory=dict)
     trend: str = "stable"  # improving | stable | degrading
+    # TASK-SEN-001: a score of 100 derived from an EMPTY findings store is
+    # absence of evidence, not evidence of security. Disclose the basis so
+    # consumers (FRIDAY's answers included) cannot present it as a measured
+    # posture.
+    posture_basis: str = "no_findings_recorded"  # recorded_findings | no_findings_recorded
+    targets_scanned: int = 0
 
 
 class FridayAssetInventoryItem(BaseModel):
